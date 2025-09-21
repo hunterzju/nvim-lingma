@@ -11,19 +11,6 @@ function M.setup(opts)
   opts = opts or {}
   core.api_key = opts.api_key
   core.model = opts.model or core.model
-
-  vim.keymap.set("i", "<C-j>", function()
-    M.complete_and_apply()
-  end, { desc = "AI 补全并应用代码" })
-
-  vim.keymap.set("n", "<leader>ca", function()
-    M.complete_and_apply()
-  end, { desc = "AI 补全并应用代码" })
-
-  vim.keymap.set("n", "<leader>cp", function()
-    M.preview_completion()
-  end, { desc = "AI 预览补全代码" })
-
   vim.notify("通义灵码插件已加载", vim.log.levels.INFO)
 end
 
@@ -45,7 +32,7 @@ function M.complete()
     if err then
       vim.notify("❌ 补全失败: " .. err, vim.log.levels.ERROR)
     else
-      ui.show_float(result)
+      ui.show_preview(result)
     end
   end)
 end

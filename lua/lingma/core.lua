@@ -4,7 +4,7 @@
 local M = {}
 
 M.api_key = nil
-M.model = "qwen-turbo"
+M.model = "qwen3-coder-plus"
 
 local function get_api_key()
   return M.api_key or os.getenv("DASHSCOPE_API_KEY")

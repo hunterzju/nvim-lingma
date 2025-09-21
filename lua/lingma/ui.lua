@@ -2,129 +2,161 @@
 -- UI 相关：显示建议、浮动窗口
 local M = {}
 
-function M.show_float(content)
-  local lines = vim.split(content, "\n", { trimempty = true })
-  if #lines == 0 then
-    lines = { "" }
+M._current_win = nil      -- 预览窗口
+M._current_buf = nil      -- 预览 buffer
+M._current_content = ""
+
+-- 保存主上下文
+M._main_win = nil         -- 保存调用时的主窗口
+M._main_buf = nil         -- 保存主 buffer
+M._main_cursor = nil      -- 保存光标位置
+
+function M.show_preview(content)
+  if not content or content == "" then
+    vim.notify("❌ 无内容可预览", vim.log.levels.WARN)
+    return
   end
 
-  -- 创建无文件、无列表的临时 buffer
-  local buf = vim.api.nvim_create_buf(false, true)
-  if not buf then return end
+  -- === 保存主上下文 ===
+  M._main_win = vim.api.nvim_get_current_win()
+  M._main_buf = vim.api.nvim_win_get_buf(M._main_win)
+  M._main_cursor = vim.api.nvim_win_get_cursor(M._main_win)  -- {row, col}
 
-  -- 填入内容
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  M._current_content = content
 
-  -- 计算窗口尺寸
+  local lines = vim.split(content, "\n", { trimempty = true })
+  if #lines == 0 then lines = { "" } end
+
+  -- 创建预览 buffer
+  local preview_buf = vim.api.nvim_create_buf(false, true)
+  if not preview_buf then
+    vim.notify("❌ 无法创建预览 buffer", vim.log.levels.ERROR)
+    return
+  end
+
+  pcall(vim.api.nvim_buf_set_lines, preview_buf, 0, -1, false, lines)
+  pcall(vim.api.nvim_buf_set_option, preview_buf, "bufhidden", "wipe")
+  pcall(vim.api.nvim_buf_set_option, preview_buf, "modifiable", false)
+
   local width = math.max(vim.fn.strwidth(content), 30)
   local height = #lines
 
-  -- 打开浮动窗口
-  local win = vim.api.nvim_open_win(buf, true, {
+  local preview_win = vim.api.nvim_open_win(preview_buf, false, {
     relative = "cursor",
     width = width,
     height = height,
     row = 1,
     col = 0,
     style = "minimal",
-    border = "rounded",
-    noautocmd = true,
+    border = "rounded"
   })
 
-  -- 检查窗口是否有效
-  if not vim.api.nvim_win_is_valid(win) then
+  if not pcall(vim.api.nvim_win_is_valid, preview_win) then
+    pcall(vim.api.nvim_buf_delete, preview_buf, { force = true })
     return
   end
 
-  -- 设置 winblend（即使 deprecated，旧版仍需这么用）
-  pcall(vim.api.nvim_win_set_option, win, "winblend", 10)
+  pcall(vim.api.nvim_win_set_option, preview_win, "winblend", 15)
 
-  -- 保存当前窗口和 buffer，用于关闭
-  M._current_win = win
-  M._current_buf = buf
+  -- 保存预览窗口和 buffer
+  M._current_win = preview_win
+  M._current_buf = preview_buf
 
-  -- 禁止修改
-  vim.api.nvim_buf_set_option(buf, "modifiable", false)
+  -- === 绑定按键（使用 callback）===
+  local function map(mode, key, func)
+    pcall(vim.api.nvim_buf_set_keymap, preview_buf, mode, key, "", {
+      nowait = true,
+      noremap = true,
+      silent = true,
+      callback = func,
+    })
+  end
 
-  -- 绑定关闭快捷键
-  vim.api.nvim_buf_set_keymap(buf, "n", "q", "<cmd>lua require('lingma.ui').close_float()<CR>", { silent = true, nowait = true })
-  vim.api.nvim_buf_set_keymap(buf, "n", "<Esc>", "<cmd>lua require('lingma.ui').close_float()<CR>", { silent = true, nowait = true })
-  vim.api.nvim_buf_set_keymap(buf, "i", "<Esc>", "<cmd>lua require('lingma.ui').close_float()<CR>", { silent = true, nowait = true })
+  map("n", "<Enter>", function() M.accept() end)
+  map("n", "<C-y>",   function() M.accept() end)
+  map("n", "q",       function() M.close_preview() end)
+  map("n", "<Esc>",   function() M.close_preview() end)
+  map("i", "<Esc>",   function() M.close_preview() end)
 
-  -- 可选：点击其他窗口自动关闭
-  vim.api.nvim_create_autocmd("WinEnter", {
-    buffer = buf,
-    once = true,
-    callback = function()
-      if vim.api.nvim_get_current_win() ~= win then
-        M.close_float()
-      end
-    end,
-  })
+  -- 确保预览窗口获得焦点（可选）
+  pcall(vim.api.nvim_set_current_win, preview_win)
+  pcall(vim.api.nvim_win_set_cursor, preview_win, { 1, 0 })
 end
 
--- 导出关闭函数
-function M.close_float()
+-- 插入到主buffer
+function M.accept()
+  local content = M._current_content
+  if not content or content == "" then
+    M.close_preview()
+    return
+  end
+
+  -- === 关键：使用保存的主上下文 ===
+  local main_win = M._main_win
+  local main_buf = M._main_buf
+  local main_cursor = M._main_cursor
+
+  -- 清除上下文
+  M._main_win = nil
+  M._main_buf = nil
+  M._main_cursor = nil
+
+  if not main_win or not main_buf or not main_cursor then
+    vim.notify("❌ 主上下文丢失，无法插入", vim.log.levels.ERROR)
+    M.close_preview()
+    return
+  end
+
+  if not pcall(vim.api.nvim_win_is_valid, main_win) then
+    vim.notify("❌ 主窗口无效", vim.log.levels.ERROR)
+    M.close_preview()
+    return
+  end
+
+  if not pcall(vim.api.nvim_buf_is_valid, main_buf) then
+    vim.notify("❌ 主 buffer 无效", vim.log.levels.ERROR)
+    M.close_preview()
+    return
+  end
+
+  -- 光标位置：row 是 1-indexed
+  local row = main_cursor[1]  -- 插入到当前行之后
+
+  -- 分割内容
+  local lines = vim.split(content, "\n", { trimempty = true })
+
+  -- 插入到主 buffer
+  local success = pcall(vim.api.nvim_buf_set_lines, main_buf, row, row, false, lines)
+  if success then
+    -- 移动主窗口光标到插入末尾
+    pcall(vim.api.nvim_win_set_cursor, main_win, { row + #lines, main_cursor[2] })
+    vim.notify("代码已插入", vim.log.levels.INFO)
+  else
+    vim.notify("❌ 插入失败：目标 buffer 可能不可修改", vim.log.levels.ERROR)
+  end
+
+  M.close_preview()
+end
+
+-- 安全关闭预览
+function M.close_preview()
   local win = M._current_win
   local buf = M._current_buf
 
-  if win and vim.api.nvim_win_is_valid(win) then
+  M._current_win = nil
+  M._current_buf = nil
+  M._current_content = ""
+
+  -- 清除主上下文
+  M._main_win = nil
+  M._main_buf = nil
+  M._main_cursor = nil
+
+  if win and pcall(vim.api.nvim_win_is_valid, win) then
     pcall(vim.api.nvim_win_close, win, true)
   end
 
-  if buf and vim.api.nvim_buf_is_valid(buf) then
-    pcall(vim.api.nvim_buf_delete, buf, { force = true })
-  end
-
-  M._current_win = nil
-  M._current_buf = nil
-end
-
--- 新增：将补全内容应用到当前文件
-function M.apply_completion(content)
-  -- 移除首尾空白
-  content = vim.trim(content)
-
-  -- 获取当前光标位置
-  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
-  -- 光标在第 row 行（1-indexed），我们要从 row+1 开始插入
-
-  -- 按行分割
-  local lines = vim.split(content, "\n", { trimempty = true })
-
-  -- 如果返回的是完整函数（包含当前行），需要跳过第一行
-  local current_line = vim.fn.getline(".")
-  local first_line = lines[1] or ""
-
-  local insert_lines = {}
-
-  --  判断是否以当前行开头（即 AI 补全了整行）
-  if first_line:match("^%s*" .. vim.pesc(current_line:match("^%s*(.*)"))) then
-    -- 跳过第一行，从第二行开始插入
-    for i = 2, #lines do
-      table.insert(insert_lines, lines[i])
-    end
-  else
-    -- 否则插入全部行
-    insert_lines = lines
-  end
-
-  -- 过滤空行（可选）
-  if #insert_lines == 0 then
-    insert_lines = { "" }
-  end
-
-  -- 插入到当前行之后
-  vim.api.nvim_buf_set_lines(0, row, row, false, insert_lines)
-
-  -- 移动光标到插入内容的末尾
-  vim.api.nvim_win_set_cursor(0, { row + #insert_lines, 0 })
-
-  -- 关闭浮动窗口（如果存在）
-  M.close_float()
-
-  -- 提示用户
-  vim.notify(" 代码已应用", vim.log.levels.INFO)
+  -- buf 通常随 win 关闭自动删除
 end
 
 return M
