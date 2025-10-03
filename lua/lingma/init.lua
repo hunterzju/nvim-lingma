@@ -14,13 +14,33 @@ function M.setup(opts)
   vim.notify("通义灵码插件已加载", vim.log.levels.INFO)
 end
 
+--- 提示词模板，支持功能：
+--- 1. 代码补全
+--- 2. 根据注释生成代码
+--- 3. 为代码生成注释
+local templates = {
+  auto_comp = "你是一个%s编程助手，请补全以下%s代码，只返回代码，不要解释，不要格式控制。",
+  auto_code = "你是一个%s编程助手，请根据以下注释实现%s代码，只返回代码，不要解释。",
+  auto_comment = "你是一个编程助手，请为以下代码生成中文注释，保持原有代码结构，不要修改代码逻辑。",
+}
+
 --- 请求代码补全
-function M.complete()
+function M.complete(mode)
   local line = vim.fn.getline(".")
+  local filetype = vim.bo.filetype
+  
+  local temp_key = mode == "code" and "auto_code" or "auto_comp"
+  local template = templates[temp_key]
+  if not template then
+    vim.notify("无效的模式: " .. tostring(mode), vim.log.levels.ERROR)
+    return
+  end
+  template = string.format(template, filetype, filetype)
+  
   local messages = {
     {
       role = "system",
-      content = "你是一个编程助手，请补全以下代码，只返回代码，不要解释或添加注释。",
+      content = template,
     },
     {
       role = "user",
@@ -30,7 +50,7 @@ function M.complete()
 
   core.request_completion(messages, function(result, err)
     if err then
-      vim.notify("❌ 补全失败: " .. err, vim.log.levels.ERROR)
+      vim.notify("补全失败: " .. err, vim.log.levels.ERROR)
     else
       ui.show_preview(result)
     end
@@ -41,10 +61,11 @@ end
 function M.add_comment()
   local lines = vim.fn.getline("'<", "'>")
   local code = table.concat(lines, "\n")
+  local template = templates.auto_comment
   local messages = {
     {
       role = "system",
-      content = "你是一个编程助手，请为以下代码生成中文注释，保持原有代码结构，不要修改代码逻辑。",
+      content = template,
     },
     {
       role = "user",
@@ -56,53 +77,7 @@ function M.add_comment()
     if err then
       vim.notify("❌ 注释生成失败: " .. err, vim.log.levels.ERROR)
     else
-      ui.show_float(result)
-    end
-  end)
-end
-
--- 请求补全并应用
-function M.complete_and_apply()
-  local line = vim.fn.getline(".")
-  local messages = {
-    {
-      role = "system",
-      content = "你是一个代码助手，请补全以下代码。只返回代码，不要解释。",
-    },
-    {
-      role = "user",
-      content = line,
-    }
-  }
-
-  core.request_completion(messages, function(result, err)
-    if err then
-      vim.notify("❌ 补全失败: " .. err, vim.log.levels.ERROR)
-    else
-      ui.apply_completion(result)  -- 应用到文件
-    end
-  end)
-end
-
--- 保留 show_float 用于预览
-function M.preview_completion()
-  local line = vim.fn.getline(".")
-  local messages = {
-    {
-      role = "system",
-      content = "请补全以下代码，只返回代码。",
-    },
-    {
-      role = "user",
-      content = line,
-    }
-  }
-
-  core.request_completion(messages, function(result, err)
-    if err then
-      vim.notify("❌ 预览失败: " .. err, vim.log.levels.ERROR)
-    else
-      ui.show_float(result)
+      ui.show_preview(result)
     end
   end)
 end

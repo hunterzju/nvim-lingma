@@ -14,7 +14,7 @@ end
 function M.request_completion(messages, callback)
   local key = get_api_key()
   if not key then
-    vim.notify("❌ 未设置 DASHSCOPE_API_KEY", vim.log.levels.ERROR)
+    vim.notify("未设置 DASHSCOPE_API_KEY", vim.log.levels.ERROR)
     callback(nil, "API key missing")
     return
   end
@@ -23,7 +23,7 @@ function M.request_completion(messages, callback)
   if vim.http and vim.http.request then
     M._request_with_http(messages, key, callback)
   else
-    -- vim.notify("⚠️ vim.http 不可用，使用 curl 回退...", vim.log.levels.WARN)
+    -- vim.notify("vim.http 不可用，使用 curl 回退...", vim.log.levels.WARN)
     M._request_with_curl(messages, key, callback)
   end
 end
@@ -70,6 +70,23 @@ function M._request_with_http(messages, api_key, callback)
   end)
 end
 
+-- check job status
+local function check_job_status(job_id)
+  if not job_id or job_id <= 0 then
+    return "invalid" -- 无效的任务 ID
+  end
+
+  -- 使用 vim.fn.jobwait 检查任务状态
+  local result = vim.fn.jobwait({ job_id }, 0) -- 0 表示非阻塞检查
+  if result[1] == -1 then
+    return "running" -- 任务正在运行
+  elseif result[1] == 0 then
+    return "completed" -- 任务已完成
+  else
+    return "failed" -- 任务失败
+  end
+end
+
 -- 使用 curl 回退
 function M._request_with_curl(messages, api_key, callback)
   local url = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
@@ -114,17 +131,20 @@ function M._request_with_curl(messages, api_key, callback)
     end,
     on_exit = function(_, exit_code, _)
       if exit_code ~= 0 then
-        vim.notify("❌ curl 退出码: " .. exit_code, vim.log.levels.ERROR)
+        vim.notify("curl 退出码: " .. exit_code, vim.log.levels.ERROR)
       end
     end,
   })
 
   -- 30秒超时
   vim.defer_fn(function()
-    if vim.fn.jobstatus(job_id) == "run" then
-      vim.fn.jobstop(job_id)
-      vim.notify("❌ 请求超时（30秒）", vim.log.levels.ERROR)
-      callback(nil, "Request timeout")
+    local status = check_job_status(job_id)
+    if status == "running" then
+      vim.notify("任务正在运行", vim.log.levels.INFO)
+    elseif status == "completed" then
+      vim.notify("任务已完成", vim.log.levels.INFO)
+    else
+      vim.notify("任务已销毁", vim.log.levels.INFO)
     end
   end, 30000)
 end
